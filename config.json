@@ -1,0 +1,13 @@
+{
+  "cookie": "",
+  "user_agent": "",
+  "proxy": "",
+  "firefox_profile": "",
+  "time_limits": {
+    "xp": 90,
+    "win": 300,
+    "push": 300
+  },
+  "runs_overview": 500,
+  "runs_execute": 500
+}
