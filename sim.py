@@ -32,14 +32,18 @@ class Sim:
     def __init__(self, level, seed=None):
         self.level = level
         self.rng = random.Random(seed)
-        self.win_cache = {}
+        self.sample_cache = {}
+        self.stats_cache = {}
+        self.profile_cache = {}
         self.talent_cache = {}
         self.win_talent_cache = {}
-        self.attack_cache = {}
 
     # ---------- 机制 ----------
 
     def own_stats(self, talents=()):
+        key = tuple(sorted(talents))
+        if key in self.stats_cache:
+            return self.stats_cache[key]
         max_hp = 80 + 20 * self.level
         atk = 8 + 2 * self.level
         defense = 5
@@ -55,7 +59,9 @@ class Sim:
             crit += 0.30
         if 5 in talents:
             crit_mult += 1.0
-        return {"max_hp": max_hp, "atk": atk, "def": defense, "crit": crit, "crit_mult": crit_mult}
+        stats = {"max_hp": max_hp, "atk": atk, "def": defense, "crit": crit, "crit_mult": crit_mult}
+        self.stats_cache[key] = stats
+        return stats
 
     @staticmethod
     def enemy_stats(floor):
@@ -65,46 +71,82 @@ class Sim:
     def battle(self, floor, talents=()):
         me = self.own_stats(talents)
         foe = self.enemy_stats(floor)
-        hp, ehp = me["max_hp"], foe["max_hp"]
+        has1 = 1 in talents
+        has6 = 6 in talents
+        has7 = 7 in talents
+        has8 = 8 in talents
+        has9 = 9 in talents
+        has10 = 10 in talents
+        max_hp = me["max_hp"]
+        crit = me["crit"]
+        crit_mult = me["crit_mult"]
+        base_atk = 8 + 2 * self.level
+        foe_atk = foe["atk"]
+        base_def = me["def"]
+        rand = self.rng.random
+        hp, ehp = max_hp, foe["max_hp"]
         attacks = 0
         stacks = 0
-        base_atk = 8 + 2 * self.level
         while hp > 0 and ehp > 0:
-            bonus = 0.20 if 1 in talents else 0.0
-            if 7 in talents:
-                missing = 1 - hp / me["max_hp"]
+            bonus = 0.20 if has1 else 0.0
+            if has7:
+                missing = 1 - hp / max_hp
                 bonus += 0.10 * min(8, int(missing * 10 + 1e-9))
-            if 9 in talents and hp > 0.9 * me["max_hp"]:
+            if has9 and hp > 0.9 * max_hp:
                 bonus += 1.0
-            if 6 in talents:
+            if has6:
                 bonus += min(0.5, 0.05 * (stacks + 1))
-            damage = round(base_atk * (1 + bonus) * self.rng.uniform(0.85, 1.15))
-            if self.rng.random() < me["crit"]:
-                damage = round(damage * me["crit_mult"])
+            damage = round(base_atk * (1 + bonus) * (0.85 + (1.15 - 0.85) * rand()))
+            if rand() < crit:
+                damage = round(damage * crit_mult)
             ehp -= damage
             attacks += 1
-            if 6 in talents:
+            if has6:
                 stacks += 1
-            if 10 in talents:
-                hp = min(me["max_hp"], hp + round(0.02 * me["max_hp"]))
+            if has10:
+                hp = min(max_hp, hp + round(0.02 * max_hp))
             if ehp <= 0:
                 break
-            defense = me["def"] + (35 if (8 in talents and hp < 0.5 * me["max_hp"]) else 0)
-            hp -= round(foe["atk"] * self.rng.uniform(0.85, 1.15) * (1 - defense / 100))
+            defense = base_def + (35 if (has8 and hp < 0.5 * max_hp) else 0)
+            hp -= round(foe_atk * (0.85 + (1.15 - 0.85) * rand()) * (1 - defense / 100))
             attacks += 1
         return ehp <= 0, attacks
 
+    def battle_sample(self, floor, talents, n):
+        key = (floor, tuple(sorted(talents)))
+        entry = self.sample_cache.get(key)
+        if entry is None:
+            entry = ([0], [0])
+            self.sample_cache[key] = entry
+        win_prefix, attack_prefix = entry
+        while len(win_prefix) - 1 < n:
+            win, attacks = self.battle(floor, talents)
+            win_prefix.append(win_prefix[-1] + (1 if win else 0))
+            attack_prefix.append(attack_prefix[-1] + attacks)
+        return win_prefix[n], attack_prefix[n]
+
     def win_rate(self, floor, talents=(), n=1200):
-        key = (floor, tuple(sorted(talents)), n)
-        if key not in self.win_cache:
-            self.win_cache[key] = sum(self.battle(floor, talents)[0] for _ in range(n)) / n
-        return self.win_cache[key]
+        return self.battle_sample(floor, talents, n)[0] / n
 
     def average_attacks(self, floor, talents=(), n=400):
-        key = (floor, tuple(sorted(talents)), n)
-        if key not in self.attack_cache:
-            self.attack_cache[key] = sum(self.battle(floor, talents)[1] for _ in range(n)) / n
-        return self.attack_cache[key]
+        return self.battle_sample(floor, talents, n)[1] / n
+
+    def floor_profile(self, floor, win_mode=False):
+        key = (floor, win_mode)
+        if key in self.profile_cache:
+            return self.profile_cache[key]
+        if win_mode:
+            talents, _ = self.best_win_talents(floor)
+        else:
+            talents, _ = self.best_talents(floor)
+        profile = (
+            self.win_rate(floor, talents, 200),
+            self.win_rate(floor, (), 120),
+            self.cycle_seconds(self.average_attacks(floor, talents, 100)),
+            self.cycle_seconds(self.average_attacks(floor, (), 100)),
+        )
+        self.profile_cache[key] = profile
+        return profile
 
     @staticmethod
     def cycle_seconds(attacks, events=0):
@@ -181,11 +223,7 @@ class Sim:
         cycle = {}
         no_cycle = {}
         for floor in floors:
-            talents, _ = self.best_talents(floor)
-            win_p[floor] = self.win_rate(floor, talents, 200)
-            no_p[floor] = self.win_rate(floor, (), 120)
-            cycle[floor] = self.cycle_seconds(self.average_attacks(floor, talents, 100))
-            no_cycle[floor] = self.cycle_seconds(self.average_attacks(floor, (), 100))
+            win_p[floor], no_p[floor], cycle[floor], no_cycle[floor] = self.floor_profile(floor)
         times, exps, drops, success = [], [], [], 0
         for _ in range(runs):
             floor, streak, loss, xiu, exp, elapsed, dropped = start_floor, start_streak, start_loss, 0, 0, 0.0, 0
@@ -257,14 +295,9 @@ class Sim:
         floors = range(1, max(start_floor, target_floor) + 4)
         win_p, no_p, cycle, no_cycle = {}, {}, {}, {}
         for floor in floors:
-            if floor < target_floor:
-                talents, _ = self.best_talents(floor)
-            else:
-                talents, _ = self.best_win_talents(floor)
-            win_p[floor] = self.win_rate(floor, talents, 200)
-            no_p[floor] = self.win_rate(floor, (), 120)
-            cycle[floor] = self.cycle_seconds(self.average_attacks(floor, talents, 100))
-            no_cycle[floor] = self.cycle_seconds(self.average_attacks(floor, (), 100))
+            win_p[floor], no_p[floor], cycle[floor], no_cycle[floor] = self.floor_profile(
+                floor, floor >= target_floor
+            )
         wins_list, drops = [], []
         for _ in range(runs):
             floor, streak, loss, wins, elapsed, dropped = start_floor, start_streak, start_loss, 0, 0.0, 0
