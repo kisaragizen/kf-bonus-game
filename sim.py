@@ -116,7 +116,7 @@ class Sim:
         key = (floor, sample, refine)
         if key in self.talent_cache:
             return self.talent_cache[key]
-        slots = min(4, self.level // 10)
+        slots = min(len(TALENTS), self.level // 10)
         rates = {}
         for comb in itertools.combinations(sorted(TALENTS), slots):
             rates[comb] = self.win_rate(floor, comb, sample)
@@ -139,7 +139,7 @@ class Sim:
     def best_win_talents(self, floor):
         if floor in self.win_talent_cache:
             return self.win_talent_cache[floor]
-        slots = min(4, self.level // 10)
+        slots = min(len(TALENTS), self.level // 10)
         no_p = self.win_rate(floor, (), 120)
         loss_tries = 1 / max(1e-6, 1 - no_p)
         best, best_rate, best_score = (), -1.0, -1.0
