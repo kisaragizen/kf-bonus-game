@@ -1,0 +1,10 @@
+[project]
+name = "kf-bonus-game"
+version = "0.1.0"
+description = "绯月论坛彩蛋小游戏自动化行为决策与计算工具"
+requires-python = ">=3.10"
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+    "requests>=2.31",
+]
